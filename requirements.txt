@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+paho-mqtt
+requests
+python-dotenv
+tzdata

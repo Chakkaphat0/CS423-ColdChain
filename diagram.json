@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "author": "CS423 Cold Chain Monitoring",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "temp1",
+      "top": 160,
+      "left": -100,
+      "attrs": {
+        "temperature": "4.5"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 80,
+      "left": -60,
+      "attrs": {
+        "value": "4700"
+      },
+      "rotate": 90
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_alert",
+      "top": 160,
+      "left": 160,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 120,
+      "left": 160,
+      "attrs": {
+        "value": "220"
+      },
+      "rotate": 90
+    }
+  ],
+  "connections": [
+    ["esp:GND.1", "temp1:GND", "black", []],
+    ["esp:3V3",   "temp1:VCC", "red",   []],
+    ["esp:D4",    "temp1:DQ",  "yellow", []],
+    ["temp1:VCC", "r1:1",      "red",    []],
+    ["r1:2",      "temp1:DQ",  "orange", []],
+    ["esp:D2",    "r2:1",      "green",  []],
+    ["r2:2",      "led_alert:A", "green", []],
+    ["led_alert:C", "esp:GND.2", "black", []]
+  ],
+  "dependencies": {}
+}

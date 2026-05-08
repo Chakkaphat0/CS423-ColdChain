@@ -1,0 +1,1371 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cold Chain Dashboard</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef8ff;
+      --panel: rgba(255, 255, 255, 0.32);
+      --panel-strong: rgba(255, 255, 255, 0.46);
+      --panel-soft: rgba(238, 248, 255, 0.32);
+      --text: #304156;
+      --muted: #718198;
+      --line: rgba(255, 255, 255, 0.54);
+      --line-deep: rgba(134, 174, 211, 0.2);
+      --cold: #8ccdf7;
+      --cold-deep: #5fa6dc;
+      --ok: #66c59d;
+      --warn: #dfb56e;
+      --danger: #f39aac;
+      --ink: #193044;
+      --lavender: #ffd6ea;
+      --mint: #bdeedb;
+      --peach: #ffdce9;
+      --shadow: 0 28px 80px rgba(93, 134, 174, 0.14);
+      --inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.74), inset 0 -1px 0 rgba(136, 180, 218, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1100px 680px at 10% -8%, rgba(255, 202, 229, 0.62), transparent 58%),
+        radial-gradient(950px 620px at 92% 0%, rgba(174, 223, 255, 0.72), transparent 56%),
+        radial-gradient(760px 520px at 55% 90%, rgba(255, 225, 238, 0.46), transparent 58%),
+        linear-gradient(135deg, #f7fcff 0%, #edf8ff 42%, #fff2f8 100%);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: 0;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.42) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.34) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.4), transparent 72%);
+      opacity: 0.55;
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    .app {
+      width: min(1440px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 28px 0 36px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .topbar {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) auto;
+      gap: 16px;
+      align-items: end;
+      margin-bottom: 18px;
+    }
+
+    .eyebrow {
+      margin: 0 0 6px;
+      color: var(--cold-deep);
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      color: var(--ink);
+      font-size: clamp(1.6rem, 3vw, 2.55rem);
+      line-height: 1.05;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.86);
+    }
+
+    .subhead {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    .connection {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: flex-end;
+      min-width: 230px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.24);
+      box-shadow: var(--inner-glow);
+      backdrop-filter: blur(30px) saturate(180%);
+      -webkit-backdrop-filter: blur(30px) saturate(180%);
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--warn);
+      box-shadow: 0 0 0 5px rgba(199, 121, 17, 0.12);
+    }
+
+    .dot.ok {
+      background: var(--ok);
+      box-shadow: 0 0 0 5px rgba(102, 197, 157, 0.18), 0 0 18px rgba(102, 197, 157, 0.38);
+    }
+
+    .dot.bad {
+      background: var(--danger);
+      box-shadow: 0 0 0 5px rgba(238, 125, 140, 0.18), 0 0 18px rgba(238, 125, 140, 0.32);
+    }
+
+    .connection span {
+      color: var(--muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.55fr 0.8fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card,
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow), var(--inner-glow);
+      backdrop-filter: blur(34px) saturate(190%);
+      -webkit-backdrop-filter: blur(34px) saturate(190%);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .card::before,
+    .panel::before,
+    .report-card::before,
+    .event::before,
+    .excursion::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      border-radius: inherit;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.54), transparent 38%, rgba(255, 217, 235, 0.14));
+      opacity: 0.62;
+    }
+
+    .card {
+      padding: 16px;
+      min-height: 116px;
+    }
+
+    .label {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      color: #687b95;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      position: relative;
+      z-index: 1;
+    }
+
+    .value {
+      margin-top: 12px;
+      color: var(--ink);
+      font-size: clamp(1.45rem, 2.5vw, 2.35rem);
+      font-weight: 850;
+      line-height: 1;
+      position: relative;
+      z-index: 1;
+    }
+
+    .value small {
+      color: var(--muted);
+      font-size: 0.95rem;
+      font-weight: 750;
+    }
+
+    .hint {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 0.86rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(189, 238, 219, 0.55);
+      color: #288765;
+      font-size: 0.78rem;
+      font-weight: 850;
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow: var(--inner-glow);
+    }
+
+    .status-pill.alert {
+      background: rgba(255, 214, 234, 0.5);
+      color: #c95e78;
+    }
+
+    .panel {
+      padding: 18px;
+    }
+
+    .panel + .panel {
+      margin-top: 16px;
+    }
+
+    .main-stack {
+      display: grid;
+      gap: 16px;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .panel-title {
+      margin: 0;
+      color: var(--ink);
+      font-size: 1.05rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .range {
+      color: var(--muted);
+      font-size: 0.86rem;
+      font-weight: 750;
+      white-space: nowrap;
+      position: relative;
+      z-index: 1;
+    }
+
+    .chart-wrap {
+      position: relative;
+      height: 360px;
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.2);
+      box-shadow: var(--inner-glow);
+      backdrop-filter: blur(30px) saturate(180%);
+      -webkit-backdrop-filter: blur(30px) saturate(180%);
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .empty-chart {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      font-weight: 750;
+      text-align: center;
+      padding: 24px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .field.full {
+      grid-column: 1 / -1;
+    }
+
+    label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      position: relative;
+      z-index: 1;
+    }
+
+    input {
+      width: 100%;
+      min-height: 42px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.3);
+      color: var(--text);
+      padding: 9px 11px;
+      outline: none;
+      box-shadow: var(--inner-glow);
+      backdrop-filter: blur(24px) saturate(175%);
+      -webkit-backdrop-filter: blur(24px) saturate(175%);
+    }
+
+    input:focus {
+      border-color: var(--cold);
+      box-shadow: 0 0 0 3px rgba(140, 205, 247, 0.2), var(--inner-glow);
+    }
+
+    .check-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 8px;
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 0.9rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .check-row input {
+      width: 18px;
+      min-height: 18px;
+      height: 18px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      position: relative;
+      z-index: 1;
+    }
+
+    button {
+      min-height: 42px;
+      border: 1px solid rgba(255, 255, 255, 0.78);
+      border-radius: 8px;
+      padding: 9px 14px;
+      background: linear-gradient(135deg, #55aeea 0%, #7bc8f4 46%, #ff8fc6 100%);
+      color: #ffffff;
+      cursor: pointer;
+      font-weight: 850;
+      text-shadow: 0 1px 2px rgba(33, 67, 98, 0.25);
+      box-shadow: 0 14px 30px rgba(91, 166, 225, 0.28), 0 4px 12px rgba(255, 143, 198, 0.16), var(--inner-glow);
+      transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease, opacity 160ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      filter: saturate(1.12) brightness(1.02);
+      transform: translateY(-1px);
+      box-shadow: 0 18px 34px rgba(91, 166, 225, 0.34), 0 6px 16px rgba(255, 143, 198, 0.2), var(--inner-glow);
+    }
+
+    button:active:not(:disabled) {
+      transform: translateY(0);
+      filter: saturate(1.05) brightness(0.98);
+    }
+
+    button.secondary {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.72), rgba(226, 245, 255, 0.62));
+      color: #23445d;
+      border: 1px solid rgba(255, 255, 255, 0.84);
+      text-shadow: none;
+      box-shadow: 0 10px 24px rgba(93, 134, 174, 0.16), var(--inner-glow);
+    }
+
+    button.danger {
+      background: linear-gradient(135deg, #f06f89 0%, #ff9fc9 100%);
+    }
+
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+      filter: grayscale(0.25) saturate(0.65);
+      transform: none;
+      box-shadow: var(--inner-glow);
+    }
+
+    .events {
+      display: grid;
+      gap: 8px;
+      max-height: 330px;
+      overflow: auto;
+      padding-right: 4px;
+    }
+
+    .event {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 10px;
+      align-items: center;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.26);
+      padding: 10px;
+      box-shadow: var(--inner-glow);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .event-mark {
+      width: 8px;
+      height: 34px;
+      border-radius: 99px;
+      background: var(--ok);
+    }
+
+    .event.alert .event-mark {
+      background: var(--danger);
+    }
+
+    .event strong {
+      display: block;
+      color: var(--ink);
+      font-size: 0.92rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .event span {
+      color: var(--muted);
+      font-size: 0.8rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .event-temp {
+      color: var(--ink);
+      font-weight: 850;
+      white-space: nowrap;
+    }
+
+    .raw {
+      margin: 0;
+      max-height: 210px;
+      overflow: auto;
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      border-radius: 8px;
+      background: rgba(30, 45, 66, 0.72);
+      color: #e5fbff;
+      padding: 12px;
+      font: 0.82rem/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      box-shadow: var(--inner-glow);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+    }
+
+    .footer-note {
+      margin: 16px 0 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .inline-note {
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      position: relative;
+      z-index: 1;
+    }
+
+    .report-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .report-card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.24);
+      padding: 12px;
+      min-height: 94px;
+      box-shadow: var(--inner-glow);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .report-card strong {
+      display: block;
+      margin-top: 9px;
+      color: var(--ink);
+      font-size: 1.45rem;
+      line-height: 1;
+      position: relative;
+      z-index: 1;
+    }
+
+    .report-card span {
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      position: relative;
+      z-index: 1;
+    }
+
+    .report-body {
+      display: grid;
+      grid-template-columns: minmax(220px, 0.7fr) minmax(280px, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+
+    .report-summary {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.55;
+      font-size: 0.92rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .excursions {
+      display: grid;
+      gap: 8px;
+      max-height: 250px;
+      overflow: auto;
+      padding-right: 4px;
+    }
+
+    .excursion {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--danger);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.26);
+      padding: 10px;
+      box-shadow: var(--inner-glow);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .excursion strong {
+      display: block;
+      color: var(--ink);
+      font-size: 0.9rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .excursion span {
+      color: var(--muted);
+      font-size: 0.8rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .excursion .duration {
+      color: var(--danger);
+      font-weight: 850;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 1040px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .report-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .report-body {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .app {
+        width: min(100% - 20px, 1440px);
+        padding-top: 16px;
+      }
+
+      .topbar {
+        grid-template-columns: 1fr;
+      }
+
+      .connection {
+        justify-content: flex-start;
+      }
+
+      .metrics,
+      .form-grid,
+      .report-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .chart-wrap {
+        height: 300px;
+      }
+
+      .actions,
+      .panel-head {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      button {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Cold Chain Monitoring</p>
+        <h1>Dashboard ควบคุมอุณหภูมิ</h1>
+        <p class="subhead">รับข้อมูลจาก ESP32 ผ่าน MQTT และส่งค่า threshold กลับไปยังอุปกรณ์</p>
+      </div>
+      <div class="connection" aria-live="polite">
+        <span class="dot bad" id="connectionDot"></span>
+        <span id="connectionText">Disconnected</span>
+      </div>
+    </header>
+
+    <section class="metrics" aria-label="Cold chain metrics">
+      <article class="card">
+        <div class="label">
+          <span>Temperature</span>
+          <span id="freshness">--</span>
+        </div>
+        <div class="value" id="temperatureValue">-- <small>C</small></div>
+        <div class="hint" id="deviceValue">Device: --</div>
+      </article>
+
+      <article class="card">
+        <div class="label">
+          <span>Threshold</span>
+          <span>Limit</span>
+        </div>
+        <div class="value" id="thresholdValue">8.00 <small>C</small></div>
+        <div class="hint">แก้ค่าได้จาก panel ด้านขวา</div>
+      </article>
+
+      <article class="card">
+        <div class="label">
+          <span>Status</span>
+          <span>Live</span>
+        </div>
+        <div class="value"><span class="status-pill" id="statusPill">NORMAL</span></div>
+        <div class="hint" id="statusHint">รอข้อมูลจาก sensor</div>
+      </article>
+
+      <article class="card">
+        <div class="label">
+          <span>Readings</span>
+          <span>Session</span>
+        </div>
+        <div class="value" id="readingCount">0</div>
+        <div class="hint" id="statsValue">Min -- / Max -- / Avg --</div>
+      </article>
+    </section>
+
+    <div class="grid">
+      <div class="main-stack">
+        <section class="panel" aria-label="Temperature chart">
+          <div class="panel-head">
+            <h2 class="panel-title">Temperature Trend</h2>
+            <span class="range" id="chartRange">ล่าสุด 60 readings</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="temperatureChart" width="1100" height="460"></canvas>
+            <div class="empty-chart" id="emptyChart">กำลังรอข้อมูลจาก MQTT topic cold_chain/sensor/data</div>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="24 hour stability report">
+          <div class="panel-head">
+            <h2 class="panel-title">24h Stability Report</h2>
+            <span class="range" id="reportUpdated">Backend: waiting</span>
+          </div>
+          <div class="report-grid">
+            <article class="report-card">
+              <span>Stability</span>
+              <strong id="reportStability">--%</strong>
+            </article>
+            <article class="report-card">
+              <span>Data Coverage</span>
+              <strong id="reportCoverage">--%</strong>
+            </article>
+            <article class="report-card">
+              <span>Exceeded</span>
+              <strong id="reportExceeded">--</strong>
+            </article>
+            <article class="report-card">
+              <span>Longest Excursion</span>
+              <strong id="reportLongest">--</strong>
+            </article>
+          </div>
+          <div class="report-body">
+            <div>
+              <div class="form-grid">
+                <div class="field full">
+                  <label for="apiBaseInput">FastAPI Base URL</label>
+                  <input id="apiBaseInput" value="http://localhost:8002" autocomplete="off">
+                </div>
+              </div>
+              <div class="actions">
+                <button id="refreshReportButton" type="button">Refresh Report</button>
+              </div>
+              <p class="report-summary" id="reportSummary">รัน FastAPI backend เพื่อสรุปข้อมูลจาก InfluxDB ในรอบ 24 ชั่วโมง</p>
+            </div>
+            <div>
+              <div class="label">
+                <span>Excursion Windows</span>
+                <span id="excursionCount">0</span>
+              </div>
+              <div class="excursions" id="excursionList"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside>
+        <section class="panel" aria-label="MQTT controls">
+          <div class="panel-head">
+            <h2 class="panel-title">MQTT Connection</h2>
+          </div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="brokerInput">Broker</label>
+              <input id="brokerInput" value="broker.hivemq.com" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="portInput">WebSocket Port</label>
+              <input id="portInput" type="number" value="8884" min="1">
+            </div>
+            <div class="field">
+              <label for="pathInput">Path</label>
+              <input id="pathInput" value="/mqtt" autocomplete="off">
+            </div>
+            <div class="field full">
+              <label for="dataTopicInput">Data Topic</label>
+              <input id="dataTopicInput" value="cold_chain/sensor/data" autocomplete="off">
+            </div>
+            <div class="field full">
+              <label for="thresholdTopicInput">Threshold Topic</label>
+              <input id="thresholdTopicInput" value="cold_chain/cmd/threshold" autocomplete="off">
+            </div>
+          </div>
+          <div class="actions">
+            <button id="connectButton" type="button">Connect</button>
+            <button id="disconnectButton" class="secondary" type="button" disabled>Disconnect</button>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Threshold command">
+          <div class="panel-head">
+            <h2 class="panel-title">Threshold Command</h2>
+          </div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="thresholdInput">Temperature Limit (C)</label>
+              <input id="thresholdInput" type="number" value="8.00" min="0" step="0.1">
+            </div>
+          </div>
+          <div class="actions">
+            <button id="sendThresholdButton" type="button" disabled>Send Threshold</button>
+            <button id="clearButton" class="secondary" type="button">Clear Data</button>
+          </div>
+          <p class="footer-note" id="commandNote">คำสั่งจะ publish เป็นตัวเลขไปที่ cold_chain/cmd/threshold</p>
+        </section>
+
+        <section class="panel" aria-label="Event log">
+          <div class="panel-head">
+            <h2 class="panel-title">Recent Events</h2>
+          </div>
+          <div class="events" id="events"></div>
+        </section>
+
+        <section class="panel" aria-label="Latest JSON payload">
+          <div class="panel-head">
+            <h2 class="panel-title">Latest Payload</h2>
+          </div>
+          <pre class="raw" id="rawPayload">{}</pre>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    const MAX_POINTS = 60;
+    const state = {
+      client: null,
+      readings: [],
+      connected: false,
+      dataTopic: "cold_chain/sensor/data",
+      thresholdTopic: "cold_chain/cmd/threshold",
+      latestThreshold: 8,
+      reconnectTimer: null,
+      reportTimer: null
+    };
+
+    const els = {
+      dot: document.getElementById("connectionDot"),
+      connectionText: document.getElementById("connectionText"),
+      freshness: document.getElementById("freshness"),
+      temperatureValue: document.getElementById("temperatureValue"),
+      deviceValue: document.getElementById("deviceValue"),
+      thresholdValue: document.getElementById("thresholdValue"),
+      statusPill: document.getElementById("statusPill"),
+      statusHint: document.getElementById("statusHint"),
+      readingCount: document.getElementById("readingCount"),
+      statsValue: document.getElementById("statsValue"),
+      chartRange: document.getElementById("chartRange"),
+      reportUpdated: document.getElementById("reportUpdated"),
+      reportStability: document.getElementById("reportStability"),
+      reportCoverage: document.getElementById("reportCoverage"),
+      reportExceeded: document.getElementById("reportExceeded"),
+      reportLongest: document.getElementById("reportLongest"),
+      apiBaseInput: document.getElementById("apiBaseInput"),
+      refreshReportButton: document.getElementById("refreshReportButton"),
+      reportSummary: document.getElementById("reportSummary"),
+      excursionCount: document.getElementById("excursionCount"),
+      excursionList: document.getElementById("excursionList"),
+      canvas: document.getElementById("temperatureChart"),
+      emptyChart: document.getElementById("emptyChart"),
+      brokerInput: document.getElementById("brokerInput"),
+      portInput: document.getElementById("portInput"),
+      pathInput: document.getElementById("pathInput"),
+      dataTopicInput: document.getElementById("dataTopicInput"),
+      thresholdTopicInput: document.getElementById("thresholdTopicInput"),
+      connectButton: document.getElementById("connectButton"),
+      disconnectButton: document.getElementById("disconnectButton"),
+      thresholdInput: document.getElementById("thresholdInput"),
+      sendThresholdButton: document.getElementById("sendThresholdButton"),
+      clearButton: document.getElementById("clearButton"),
+      commandNote: document.getElementById("commandNote"),
+      events: document.getElementById("events"),
+      rawPayload: document.getElementById("rawPayload")
+    };
+
+    const ctx = els.canvas.getContext("2d");
+
+    function formatNumber(value, digits = 2) {
+      return Number.isFinite(value) ? value.toFixed(digits) : "--";
+    }
+
+    function formatDuration(seconds) {
+      const value = Number(seconds);
+      if (!Number.isFinite(value) || value <= 0) return "--";
+      if (value < 60) return `${Math.round(value)}s`;
+      if (value < 3600) return `${Math.round(value / 60)} min`;
+      const hours = Math.floor(value / 3600);
+      const minutes = Math.round((value % 3600) / 60);
+      return `${hours}h ${minutes}m`;
+    }
+
+    function formatDateTime(value) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "--";
+      return date.toLocaleString("th-TH", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      });
+    }
+
+    function setConnection(status, detail) {
+      els.dot.className = "dot";
+      if (status === "connected") {
+        els.dot.classList.add("ok");
+        els.connectionText.textContent = detail || "Connected";
+      } else if (status === "connecting") {
+        els.connectionText.textContent = detail || "Connecting...";
+      } else if (status === "error") {
+        els.dot.classList.add("bad");
+        els.connectionText.textContent = detail || "Connection error";
+      } else {
+        els.dot.classList.add("bad");
+        els.connectionText.textContent = detail || "Disconnected";
+      }
+      state.connected = status === "connected";
+      els.connectButton.disabled = state.connected;
+      els.disconnectButton.disabled = !state.connected;
+      els.sendThresholdButton.disabled = !state.connected;
+    }
+
+    function explainConnectionError(message) {
+      const text = String(message || "").toLowerCase();
+      if (text.includes("missing upgrade") || text.includes("websocket handshake")) {
+        return "ใช้ port/path ผิดชนิด: Dashboard ต้องต่อแบบ WebSocket เช่น broker.hivemq.com:8000/mqtt";
+      }
+      if (text.includes("mqtt") && text.includes("timeout")) {
+        return "Connect timeout: ตรวจสอบ broker, WebSocket port และ path";
+      }
+      return message || "ตรวจสอบ broker/port/path";
+    }
+
+    function mqttUrl() {
+      const broker = els.brokerInput.value.trim();
+      const port = Number(els.portInput.value);
+      let path = els.pathInput.value.trim() || "/mqtt";
+      if (!path.startsWith("/")) path = `/${path}`;
+      // Use wss (secure WebSocket) for port 8884, ws for others
+      const protocol = port === 8884 ? "wss" : "ws";
+      return `${protocol}://${broker}:${port}${path}`;
+    }
+
+    function normalizeWebSocketSettings() {
+      const broker = els.brokerInput.value.trim().toLowerCase();
+      const port = Number(els.portInput.value);
+
+      if (broker === "broker.hivemq.com" && (port === 1883 || port === 8883)) {
+        els.portInput.value = "8884";
+        els.pathInput.value = "/mqtt";
+        addEvent("Port adjusted", "Browser dashboard uses WSS port 8884, ESP32 keeps TCP port 1883", NaN, false);
+      }
+
+      if (broker === "broker.hivemq.com" && port === 8000) {
+        els.portInput.value = "8884";
+        els.pathInput.value = "/mqtt";
+        addEvent("Port adjusted", "Upgraded to WSS port 8884 (HiveMQ public broker)", NaN, false);
+      }
+    }
+
+    function addEvent(title, detail, temp, alert) {
+      const row = document.createElement("div");
+      row.className = `event${alert ? " alert" : ""}`;
+      const mark = document.createElement("span");
+      const body = document.createElement("div");
+      const heading = document.createElement("strong");
+      const text = document.createElement("span");
+      const tempText = document.createElement("span");
+
+      mark.className = "event-mark";
+      mark.setAttribute("aria-hidden", "true");
+      heading.textContent = title;
+      text.textContent = detail;
+      tempText.className = "event-temp";
+      tempText.textContent = Number.isFinite(temp) ? `${temp.toFixed(2)} C` : "--";
+
+      body.append(heading, text);
+      row.append(mark, body, tempText);
+      els.events.prepend(row);
+      while (els.events.children.length > 12) {
+        els.events.removeChild(els.events.lastElementChild);
+      }
+    }
+
+    function stats() {
+      const values = state.readings.map((item) => item.temperature);
+      if (!values.length) {
+        return { min: NaN, max: NaN, avg: NaN };
+      }
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+      return { min, max, avg };
+    }
+
+    function drawChart() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = els.canvas.getBoundingClientRect();
+      const width = Math.max(320, Math.floor(rect.width * dpr));
+      const height = Math.max(260, Math.floor(rect.height * dpr));
+      if (els.canvas.width !== width || els.canvas.height !== height) {
+        els.canvas.width = width;
+        els.canvas.height = height;
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const w = width / dpr;
+      const h = height / dpr;
+      const pad = { top: 22, right: 22, bottom: 38, left: 48 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      const values = state.readings.map((item) => item.temperature);
+      const threshold = state.latestThreshold;
+      const minValue = values.length ? Math.min(...values, threshold) : 0;
+      const maxValue = values.length ? Math.max(...values, threshold) : 10;
+      const lower = Math.floor(minValue - 1);
+      const upper = Math.ceil(maxValue + 1);
+      const span = Math.max(1, upper - lower);
+      const yFor = (value) => pad.top + (upper - value) / span * plotH;
+      const xFor = (index) => pad.left + (values.length <= 1 ? plotW : index / (values.length - 1) * plotW);
+
+      ctx.strokeStyle = "rgba(126, 155, 184, 0.24)";
+      ctx.lineWidth = 1;
+      ctx.fillStyle = "#718198";
+      ctx.font = "12px ui-sans-serif, system-ui";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.top + plotH / 4 * i;
+        const value = upper - span / 4 * i;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(pad.left + plotW, y);
+        ctx.stroke();
+        ctx.fillText(value.toFixed(1), pad.left - 9, y);
+      }
+
+      ctx.strokeStyle = "#ee7d8c";
+      ctx.setLineDash([6, 6]);
+      const thresholdY = yFor(threshold);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, thresholdY);
+      ctx.lineTo(pad.left + plotW, thresholdY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#bd5162";
+      ctx.textAlign = "left";
+      ctx.fillText(`Threshold ${threshold.toFixed(1)} C`, pad.left + 8, Math.max(pad.top + 10, thresholdY - 12));
+
+      if (values.length) {
+        const gradient = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+        gradient.addColorStop(0, "rgba(106, 174, 232, 0.28)");
+        gradient.addColorStop(0.55, "rgba(189, 238, 219, 0.16)");
+        gradient.addColorStop(1, "rgba(255, 255, 255, 0.02)");
+
+        ctx.beginPath();
+        values.forEach((value, index) => {
+          const x = xFor(index);
+          const y = yFor(value);
+          if (index === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.lineTo(xFor(values.length - 1), pad.top + plotH);
+        ctx.lineTo(xFor(0), pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = gradient;
+        ctx.fill();
+
+        ctx.beginPath();
+        values.forEach((value, index) => {
+          const x = xFor(index);
+          const y = yFor(value);
+          if (index === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = "#6aaee8";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        values.forEach((value, index) => {
+          const x = xFor(index);
+          const y = yFor(value);
+          ctx.beginPath();
+          ctx.arc(x, y, value > threshold ? 4.5 : 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = value > threshold ? "#ee7d8c" : "#66c59d";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = "#718198";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("oldest", pad.left, pad.top + plotH + 15);
+        ctx.fillText("latest", pad.left + plotW, pad.top + plotH + 15);
+      }
+      ctx.restore();
+      els.emptyChart.hidden = values.length > 0;
+    }
+
+    function refreshMetrics(payload) {
+      const temperature = Number(payload.temperature);
+      const threshold = Number(payload.threshold ?? state.latestThreshold);
+      const alert = Boolean(payload.alert ?? temperature > threshold);
+      const now = new Date();
+      state.latestThreshold = Number.isFinite(threshold) ? threshold : state.latestThreshold;
+      els.thresholdInput.value = state.latestThreshold.toFixed(2);
+
+      const point = {
+        temperature,
+        threshold: state.latestThreshold,
+        alert,
+        deviceId: payload.device_id || "--",
+        time: now
+      };
+      state.readings.push(point);
+      if (state.readings.length > MAX_POINTS) state.readings.shift();
+
+      els.temperatureValue.innerHTML = `${formatNumber(temperature)} <small>C</small>`;
+      els.thresholdValue.innerHTML = `${formatNumber(state.latestThreshold)} <small>C</small>`;
+      els.deviceValue.textContent = `Device: ${point.deviceId}`;
+      els.freshness.textContent = now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      els.statusPill.textContent = alert ? "ALERT" : "NORMAL";
+      els.statusPill.classList.toggle("alert", alert);
+      els.statusHint.textContent = alert ? "อุณหภูมิสูงกว่า threshold" : "อุณหภูมิอยู่ในช่วงปลอดภัย";
+      els.readingCount.textContent = String(state.readings.length);
+
+      const s = stats();
+      els.statsValue.textContent = `Min ${formatNumber(s.min)} / Max ${formatNumber(s.max)} / Avg ${formatNumber(s.avg)}`;
+      els.chartRange.textContent = `ล่าสุด ${state.readings.length} readings`;
+      els.rawPayload.textContent = JSON.stringify(payload, null, 2);
+      addEvent(alert ? "Temperature alert" : "Temperature received", `${point.deviceId} at ${els.freshness.textContent}`, temperature, alert);
+      drawChart();
+    }
+
+    function renderExcursions(excursions) {
+      els.excursionList.innerHTML = "";
+      els.excursionCount.textContent = String(excursions.length);
+
+      if (!excursions.length) {
+        const empty = document.createElement("p");
+        empty.className = "report-summary";
+        empty.textContent = "ไม่มีช่วงเวลาที่อุณหภูมิเกิน threshold ในรอบนี้";
+        els.excursionList.append(empty);
+        return;
+      }
+
+      excursions.slice(-12).reverse().forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "excursion";
+
+        const body = document.createElement("div");
+        const title = document.createElement("strong");
+        const detail = document.createElement("span");
+        const duration = document.createElement("span");
+
+        title.textContent = `${formatDateTime(item.start)} - ${formatDateTime(item.end)}`;
+        detail.textContent = `Max ${formatNumber(Number(item.max_temp))} C / Avg ${formatNumber(Number(item.avg_temp))} C / ${item.readings} readings`;
+        duration.className = "duration";
+        duration.textContent = formatDuration(item.duration_s);
+
+        body.append(title, detail);
+        row.append(body, duration);
+        els.excursionList.append(row);
+      });
+    }
+
+    function renderReport(report) {
+      const stability = Number(report.stability_pct);
+      const coverage = Number(report.coverage_pct);
+      const exceeded = Number(report.exceeded_count);
+      const total = Number(report.total_readings);
+      const threshold = Number(report.threshold);
+
+      els.reportStability.textContent = Number.isFinite(stability) ? `${stability.toFixed(1)}%` : "--%";
+      els.reportCoverage.textContent = Number.isFinite(coverage) ? `${coverage.toFixed(1)}%` : "--%";
+      els.reportExceeded.textContent = Number.isFinite(exceeded) ? String(exceeded) : "--";
+      els.reportLongest.textContent = formatDuration(report.longest_excursion_s);
+      els.reportUpdated.textContent = `Updated: ${formatDateTime(report.generated_at)}`;
+
+      const minTemp = report.min_temp === null ? "--" : formatNumber(Number(report.min_temp));
+      const maxTemp = report.max_temp === null ? "--" : formatNumber(Number(report.max_temp));
+      const avgTemp = report.avg_temp === null ? "--" : formatNumber(Number(report.avg_temp));
+      els.reportSummary.textContent =
+        `รอบ ${report.period_hours} ชั่วโมง: ได้ข้อมูล ${total || 0}/${report.expected_readings || 0} readings, ` +
+        `threshold ${formatNumber(threshold)} C, min ${minTemp} C, max ${maxTemp} C, avg ${avgTemp} C, ` +
+        `พบช่วงหลุดเกณฑ์ ${report.excursion_count || 0} ช่วง รวม ${formatDuration(report.total_excursion_s)}.`;
+
+      renderExcursions(Array.isArray(report.excursions) ? report.excursions : []);
+    }
+
+    async function fetchReport() {
+      const baseUrl = els.apiBaseInput.value.trim().replace(/\/$/, "");
+      if (!baseUrl) return;
+
+      els.refreshReportButton.disabled = true;
+      try {
+        const threshold = Number(els.thresholdInput.value) || state.latestThreshold;
+        const response = await fetch(`${baseUrl}/report?hours=24&threshold=${encodeURIComponent(threshold)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const report = await response.json();
+        renderReport(report);
+      } catch (error) {
+        els.reportUpdated.textContent = "Backend: offline";
+        els.reportSummary.textContent = `ยังดึง report ไม่ได้: ${error.message}. รัน backend ด้วย python3 -m uvicorn main:app --port 8002`;
+        renderExcursions([]);
+      } finally {
+        els.refreshReportButton.disabled = false;
+      }
+    }
+
+    function connect() {
+      if (state.client && state.connected) return;
+
+      normalizeWebSocketSettings();
+
+      const broker = els.brokerInput.value.trim();
+      const port = Number(els.portInput.value);
+      const path = els.pathInput.value.trim() || "/mqtt";
+      state.dataTopic = els.dataTopicInput.value.trim();
+      state.thresholdTopic = els.thresholdTopicInput.value.trim();
+
+      if (!broker || !port || !state.dataTopic || !state.thresholdTopic) {
+        setConnection("error", "กรอกข้อมูล MQTT ให้ครบ");
+        return;
+      }
+
+      if (!window.mqtt) {
+        const detail = "โหลด MQTT.js ไม่สำเร็จ: ตรวจสอบ internet/CDN แล้ว refresh หน้า";
+        setConnection("error", detail);
+        addEvent("MQTT library missing", detail, NaN, true);
+        return;
+      }
+
+      if (state.client) {
+        state.client.end(true);
+      }
+
+      const clientId = `cold_chain_dashboard_${Math.random().toString(16).slice(2, 10)}`;
+      const url = mqttUrl();
+      const client = mqtt.connect(url, {
+        clientId,
+        clean: true,
+        connectTimeout: 8000,
+        keepalive: 30,
+        reconnectPeriod: 0,
+        protocolVersion: 4
+      });
+      state.client = client;
+      setConnection("connecting", `Connecting: ${url}`);
+
+      client.on("connect", () => {
+        client.subscribe(state.dataTopic, { qos: 0 }, (error) => {
+          if (error) {
+            const detail = explainConnectionError(error.message || "Subscribe failed");
+            setConnection("error", detail);
+            addEvent("MQTT subscribe failed", detail, NaN, true);
+            return;
+          }
+          setConnection("connected", `Connected: ${broker}`);
+          addEvent("MQTT connected", state.dataTopic, NaN, false);
+          els.commandNote.textContent = `คำสั่งจะ publish เป็นตัวเลขไปที่ ${state.thresholdTopic}`;
+        });
+      });
+
+      client.on("message", (topic, payload) => {
+        if (topic !== state.dataTopic) return;
+        const payloadText = payload.toString();
+        try {
+          refreshMetrics(JSON.parse(payloadText));
+        } catch (error) {
+          addEvent("Invalid payload", error.message, NaN, true);
+          els.rawPayload.textContent = payloadText;
+        }
+      });
+
+      client.on("close", () => {
+        if (!state.connected) return;
+        setConnection("error", "Connection closed");
+        addEvent("MQTT connection closed", "Dashboard stopped receiving realtime data", NaN, true);
+      });
+
+      client.on("offline", () => {
+        setConnection("error", "Offline");
+      });
+
+      client.on("error", (error) => {
+        const detail = explainConnectionError(error.message || "Connection error");
+        setConnection("error", detail);
+        addEvent("MQTT error", detail, NaN, true);
+        client.end(true);
+      });
+    }
+
+    function disconnect() {
+      if (state.client) {
+        state.client.end(true);
+      }
+      setConnection("disconnected", "Disconnected");
+      addEvent("MQTT disconnected", "Dashboard stopped listening", NaN, false);
+    }
+
+    function sendThreshold() {
+      if (!state.client || !state.connected) return;
+      const value = Number(els.thresholdInput.value);
+      if (!Number.isFinite(value) || value <= 0) {
+        addEvent("Invalid threshold", "กรุณาใส่ค่ามากกว่า 0", NaN, true);
+        return;
+      }
+      state.client.publish(state.thresholdTopic, String(value), { qos: 0, retain: false });
+      state.latestThreshold = value;
+      els.thresholdValue.innerHTML = `${formatNumber(value)} <small>C</small>`;
+      addEvent("Threshold sent", state.thresholdTopic, value, false);
+      drawChart();
+    }
+
+    function clearData() {
+      state.readings = [];
+      els.temperatureValue.innerHTML = "-- <small>C</small>";
+      els.deviceValue.textContent = "Device: --";
+      els.freshness.textContent = "--";
+      els.statusPill.textContent = "NORMAL";
+      els.statusPill.classList.remove("alert");
+      els.statusHint.textContent = "รอข้อมูลจาก sensor";
+      els.readingCount.textContent = "0";
+      els.statsValue.textContent = "Min -- / Max -- / Avg --";
+      els.chartRange.textContent = "ล่าสุด 60 readings";
+      els.rawPayload.textContent = "{}";
+      els.events.innerHTML = "";
+      drawChart();
+    }
+
+    els.connectButton.addEventListener("click", connect);
+    els.disconnectButton.addEventListener("click", disconnect);
+    els.sendThresholdButton.addEventListener("click", sendThreshold);
+    els.clearButton.addEventListener("click", clearData);
+    els.refreshReportButton.addEventListener("click", fetchReport);
+    window.addEventListener("resize", drawChart);
+
+    drawChart();
+    connect();
+    fetchReport();
+    state.reportTimer = window.setInterval(fetchReport, 30000);
+  </script>
+</body>
+</html>
